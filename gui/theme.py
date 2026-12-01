@@ -62,6 +62,7 @@ PALETTES = {
 }
 _loaded_families = set()
 _font_bonus = ContextVar("font_bonus", default=0)
+_font_scale = ContextVar("font_scale", default=1.0)
 
 
 @contextmanager
@@ -72,6 +73,16 @@ def font_adjust(pixels):
         yield
     finally:
         _font_bonus.reset(token)
+
+
+@contextmanager
+def font_scale(multiplier):
+    """한 화면을 만드는 동안 글자 크기에만 배율을 적용한다."""
+    token = _font_scale.set(multiplier)
+    try:
+        yield
+    finally:
+        _font_scale.reset(token)
 
 
 def set_display(contrast=False, large=False):
@@ -112,7 +123,7 @@ def font(size=BODY_SIZE, title=False, bold=False):
     result = QFont(name)
     # 동봉 글꼴에 없는 글자(중국어 간체·기호)는 Windows 글꼴로 이어 그린다 (없으면 네모로 보였다, 10/31 점검)
     result.setFamilies([name, *GLYPH_FALLBACKS])
-    result.setPixelSize(round((size + _font_bonus.get()) * SCALE))
+    result.setPixelSize(round((size + _font_bonus.get()) * SCALE * _font_scale.get()))
     result.setBold(bold or title)
     return result
 

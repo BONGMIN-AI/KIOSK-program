@@ -617,7 +617,8 @@ class MenuScreen(QWidget):
 
     def make_my_menu(self):
         self._built_my_menu_size = self.my_menu_size()
-        with theme.font_adjust({"tiny": -6, "small": -4, "medium": -2, "large": 4}[self._built_my_menu_size]):
+        with (theme.font_adjust({"tiny": -6, "small": -4, "medium": -2, "large": 4}[self._built_my_menu_size]),
+              theme.font_scale(0.95)):
             return self._make_my_menu_content()
 
     def _make_my_menu_content(self):
@@ -865,8 +866,8 @@ class MenuScreen(QWidget):
         if self.my_menu_size() == "tiny":
             column.setContentsMargins(14, 8, 14, 8)
         else:
-            column.setContentsMargins(18, 14, 18, 16)
-        column.setSpacing(5 if self.my_menu_size() == "tiny" else 10)
+            column.setContentsMargins(18, 12, 18, 12)
+        column.setSpacing(5 if self.my_menu_size() == "tiny" else 8)
         head = QHBoxLayout()
         head.addWidget(label("카페인 리포트", 23, bold=True))
         head.addStretch()
@@ -888,23 +889,26 @@ class MenuScreen(QWidget):
                                     on_click=self.next_caffeine_view)
         body.addWidget(self.trend_bars, 3)
         text = QVBoxLayout()
-        text.setSpacing(4)
-        text.addWidget(label("이번 주 카페인 섭취량", 21, muted=True))
-        amount = label(f"{report['total']:,}mg", 37, title=True)
+        text.setSpacing(2)
+        self.caffeine_summary = label("이번 주 카페인 섭취량", 17, muted=True)
+        text.addWidget(self.caffeine_summary)
+        amount = label(f"{report['total']:,}mg", 30, title=True)
         amount.setMinimumHeight(amount.fontMetrics().height() + 6)
+        self.caffeine_amount = amount
         text.addWidget(amount)
-        message = label(report["message"], 20, bold=True, guide=True)
+        message = label(report["message"], 16, bold=True, guide=True)
+        self.caffeine_message = message
         text.addWidget(message)
-        text.addSpacing(8)
-        self.alert_title = label("", 20, bold=True)  # 카페인 알리미 상태 (제한 대비 막대)
+        text.addSpacing(4)
+        self.alert_title = label("", 16, bold=True)  # 카페인 알리미 상태 (제한 대비 막대)
         text.addWidget(self.alert_title)
         self.alert_bar = LimitBar()
         text.addWidget(self.alert_bar)
-        self.alert_text = label("", 19, muted=True, guide=True)
+        self.alert_text = label("", 15, muted=True, guide=True)
         text.addWidget(self.alert_text)
         text.addStretch()
         body.addLayout(text, 2)
-        column.addLayout(body)
+        column.addLayout(body, 1)
         self.show_limit()
         self.update_trend_limit()
         return card
