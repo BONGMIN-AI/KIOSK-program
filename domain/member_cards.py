@@ -1,11 +1,15 @@
-"""회원카드 (11/03 바꿈): 장바구니에 담아 음료와 함께 결제 → 음료 나올 때 카드 받기 → 다음 주문 때 처음 대면 등록.
+"""회원카드 구매·발급·분실 처리.
+
+사전 등록한 실물 카드가 있으면 결제와 함께 첫 미배정 카드를 회원에게 연결한다.
+사전 등록 재고가 없는 기존 데이터에서는 첫 태그 등록 흐름을 유지한다.
 
 키오스크와 운영자 PC가 서버로 이어져 있지 않아 '운영자 승인'은 시연이 어렵다. 그래서 승인 없이 결제로 받는다.
   ① 가입 · 비밀번호 로그인 때 '회원카드 신청' 체크 → 장바구니에 '회원카드' 한 줄 (음료와 함께 결제)
-  ② 결제하면 카드 기록이 '미사용'으로 생긴다. 카드는 음료가 나올 때 같이 받는다 (이때는 카드 번호를 모른다).
-  ③ 다음 주문 때 로그인하고 카드를 리더기에 처음 대면 그 번호가 회원에게 등록되고 '사용 중'이 된다.
+  ② 사전 등록 카드가 있으면 결제 즉시 '사용 중'으로 연결하고 카드를 전달한다.
+     기존 흐름에서는 '미사용' 기록을 만들고 다음 주문의 첫 태그 때 연결한다.
+  ③ 등록된 카드로 로그인하면 카드 회원 혜택을 받는다.
      그 주문 음료 10% 할인(신규 카드만) · 그때부터 카드 회원 적립률(기본 3%) · 첫 결제 스탬프 2개, 이후 1개
-     (10개면 음료 1잔 무료 쿠폰) · 카드만 대면 로그인.
+     (10개면 음료 1잔 무료 쿠폰) · 신규 카드 즉시 배정 뒤 카드 단독 로그인이 켜지며 My Menu에서 끌 수 있다.
 분실 신고(My Menu 또는 운영자 화면)하면 예전 카드를 바로 막는다. 재발급 카드(500원)는 장바구니로 산다.
 카드 번호(UID)는 회원 카드에 해시로만 저장하고, 화면·기록에는 끝 4자리만 보인다.
 """
@@ -16,6 +20,7 @@ from . import coupons
 from .customers import card_hash, link_card
 
 REQUESTS = "card_requests"          # 카드 기록 (저장 이름은 예전 그대로)
+INVENTORY = "card_inventory"         # 사전 등록 카드: UID 원문 없이 해시만 저장
 KINDS = {"new": "신규", "reissue": "분실 재발급"}
 STATUS = {"unused": "미사용", "issued": "사용 중", "revoked": "등록 해제"}
 LIVE = ("unused", "issued")
@@ -36,8 +41,86 @@ def has_card(customer: dict | None) -> bool:
     return bool(customer and customer["extra"].get("card_hash"))
 
 
+def set_card_only_login(vault, customer_id: str, enabled: bool) -> dict:
+    """로그인한 회원이 My Menu에서 카드 단독 로그인을 켜거나 끈다."""
+    customers = vault.read("customers", default={})
+    customer = customers.get(customer_id)
+    if customer is None:
+        raise ValueError("회원을 찾을 수 없어요")
+    customer["extra"]["card_only_login"] = bool(enabled)
+    schema.touch(customer)
+    vault.write("customers", customers)
+    return customer
+
+
 def requests_of(vault) -> dict:
     return vault.read(REQUESTS, default={})
+
+
+def preload_card(vault, card_uid: str, now: datetime | None = None) -> dict:
+    """실물 카드 한 장을 미리 등록한다. 번호 원문은 저장하지 않는다."""
+    uid = card_uid.strip().upper()
+    digest = card_hash(uid)
+    from core import admin_badge
+    if admin_badge.is_admin_card(uid):
+        raise ValueError("관리자 카드는 회원카드 재고에 등록할 수 없어요")
+    customers = vault.read("customers", default={})
+    if any(record.get("extra", {}).get("card_hash") == digest or
+           digest in record.get("extra", {}).get("lost_card_hashes", [])
+           for record in customers.values()):
+        raise ValueError("이미 사용 중이거나 분실 신고된 카드예요")
+    inventory = vault.read(INVENTORY, default={})
+    if digest in inventory:
+        raise ValueError("이미 등록된 카드예요")
+    entry = {"hash": digest, "tail": uid[-4:], "status": "available", "sequence": len(inventory) + 1,
+             "added_at": (now or datetime.now()).isoformat(timespec="seconds")}
+    inventory[digest] = entry
+    vault.write(INVENTORY, inventory)
+    return entry
+
+
+def first_available_card(inventory: dict) -> dict | None:
+    """표시 순서가 바뀌어도 가장 앞 순번의 미배정 카드를 선택한다."""
+    available = [(entry.get("sequence", position), position, entry)
+                 for position, entry in enumerate(inventory.values(), 1)
+                 if entry["status"] == "available"]
+    return min(available, default=None, key=lambda item: (item[0], item[1]))[2] if available else None
+
+
+def next_preloaded_card(vault) -> dict | None:
+    return first_available_card(vault.read(INVENTORY, default={}))
+
+
+def prepare_immediate_card(vault, customers: dict, customer_id: str, kind: str,
+                           order_id: str, price: int, now: datetime):
+    """주문 저장 전에 카드·회원·재고 기록을 준비한다. 호출자가 함께 저장한다."""
+    inventory = vault.read(INVENTORY, default={})
+    entry = first_available_card(inventory)
+    if entry is None:
+        raise ValueError("등록된 미배정 회원카드가 없어요")
+    digest = entry["hash"]
+    if any(record.get("extra", {}).get("card_hash") == digest or
+           digest in record.get("extra", {}).get("lost_card_hashes", [])
+           for record in customers.values()):
+        raise ValueError("미배정 카드가 이미 사용 중이거나 분실 신고됐어요")
+    stamp = now.isoformat(timespec="seconds")
+    extra = customers[customer_id]["extra"]
+    extra["card_hash"] = digest
+    extra["card_issued_at"] = stamp
+    if kind == "new":
+        # 신규 발급 직후 첫 태그로 로그인하고, 이후 My Menu에서 끌 수 있다.
+        extra["card_only_login"] = True
+        extra["card_first_discount"] = True
+        extra["card_first_double_stamp"] = True
+    schema.touch(customers[customer_id])
+    requests = requests_of(vault)
+    request = {"id": schema.next_id("R", requests), "customer_id": customer_id,
+               "kind": kind, "fee": price, "status": "issued", "order_id": order_id,
+               "requested_at": stamp, "decided_at": stamp, "issued_at": stamp,
+               "card_tail": entry["tail"], "by": "사전 등록 카드 배정"}
+    requests[request["id"]] = request
+    entry.update(status="issued", customer_id=customer_id, order_id=order_id, issued_at=stamp)
+    return {"customers": customers, REQUESTS: requests, INVENTORY: inventory}
 
 
 def unused_card(vault, customer_id: str) -> dict | None:
@@ -63,6 +146,8 @@ def check_can_buy(vault, customer: dict, kind: str) -> None:
         raise ValueError(f"없는 카드 종류입니다: {kind}")
     if unused_card(vault, customer["id"]):
         raise ValueError("키오스크에서 나온 회원카드를 아직 등록하지 않았어요.\n로그인한 뒤 카드를 리더기에 대 주세요")
+    if vault.exists(INVENTORY) and next_preloaded_card(vault) is None:
+        raise ValueError("현재 발급할 회원카드 재고가 없어요")
     extra = customer["extra"]
     if kind == "new" and has_card(customer):
         raise ValueError("이미 회원카드가 있어요. 잃어버렸으면 My Menu에서 분실 신고해 주세요")
@@ -85,6 +170,7 @@ def report_lost(vault, customer_id: str, now: datetime | None = None) -> dict:
         raise ValueError("회원을 찾을 수 없어요")
     now = now or datetime.now()
     extra = record["extra"]
+    extra.pop("card_only_login", None)
     if has_card(record):
         extra.setdefault("lost_card_hashes", []).append(extra.pop("card_hash"))
     extra.pop("card_first_discount", None)          # 재발급 카드에는 첫 주문 할인이 없다
@@ -174,6 +260,7 @@ def unregister_card(vault, request_id: str, admin_id: str, now: datetime | None 
         record = customers.get(request["customer_id"])
         if record is not None:
             record["extra"].pop("card_hash", None)
+            record["extra"].pop("card_only_login", None)
             record["extra"].pop("card_first_discount", None)
             record["extra"].pop("card_first_double_stamp", None)
             schema.touch(record)

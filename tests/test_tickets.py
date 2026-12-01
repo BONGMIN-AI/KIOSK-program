@@ -12,8 +12,72 @@ from domain import hangul, tickets
 from domain.orders import complete_order
 from domain.tickets import TicketOffice
 
+
+@pytest.fixture(autouse=True)
+def offline_seed_tickets(monkeypatch):
+    monkeypatch.setenv("COFFEE_SPOON_PRACTICE", "1")
+
 NOW = datetime(2026, 10, 29, 17, 0)
 TOMORROW = date(2026, 10, 30)
+
+
+def test_web_ticket_lookup_and_single_print(monkeypatch):
+    now = datetime.now()
+    office = TicketOffice(now)
+    depart = (now + timedelta(days=1)).replace(second=0, microsecond=0).isoformat(timespec="minutes")
+    reservation = {"number": "90000001", "name": "시험 손님", "phone": "01012345678",
+                   "origin": "서울경부", "destination": "대전복합", "depart": depart,
+                   "grade": "우등", "company": "금호", "platform": 3, "seats": [1], "printed": False}
+    calls = []
+
+    def fake_remote(path, number):
+        calls.append((path, number))
+        if path.endswith("/lookup"):
+            if reservation["printed"]:
+                raise ValueError("이미 출력한 표입니다")
+            return {"reservation": dict(reservation)}
+        reservation["printed"] = True
+        return {"printed": True}
+
+    monkeypatch.setattr(tickets, "public_ticket_request", fake_remote)
+    assert office.lookup(number="90000001")[0]["seats"] == [1]
+    office.print_reservations(["90000001"], now)
+    assert reservation["printed"] is True
+    assert office.reservations["90000001"]["printed"] is True
+    assert calls[-1] == ("/api/kiosk/tickets/printed", "90000001")
+    with pytest.raises(ValueError, match="이미 출력"):
+        office.lookup(number="90000001")
+
+
+def test_web_ticket_lookup_by_name_returns_all_unprinted(monkeypatch):
+    now = datetime.now()
+    office = TicketOffice(now)
+    depart = (now + timedelta(days=1)).replace(second=0, microsecond=0).isoformat(timespec="minutes")
+    rows = [
+        {"number": number, "name": "시험 손님", "phone": "01012345678",
+         "origin": "서울경부", "destination": "대전복합", "depart": depart,
+         "grade": "우등", "company": "금호", "platform": 3, "seats": [seat], "printed": False}
+        for number, seat in (("90000001", 1), ("90000002", 2))
+    ]
+    calls = []
+
+    def fake_remote(path, query):
+        calls.append((path, query))
+        if path.endswith("/by-person"):
+            return {"reservations": [dict(row) for row in rows if not row["printed"]]}
+        if path.endswith("/lookup"):
+            return {"reservation": dict(next(row for row in rows if row["number"] == query))}
+        next(row for row in rows if row["number"] == query)["printed"] = True
+        return {"printed": True}
+
+    monkeypatch.delenv("COFFEE_SPOON_PRACTICE", raising=False)
+    monkeypatch.setattr(tickets, "public_ticket_request", fake_remote)
+    assert [row["number"] for row in office.lookup(name="시험 손님", phone="010-1234-5678")] == [
+        "90000001", "90000002"]
+    assert calls[0] == ("/api/kiosk/tickets/by-person", {"name": "시험 손님", "phone": "01012345678"})
+    assert [row["number"] for row in office.lookup(number="90000001")] == ["90000001"]
+    office.print_reservations(["90000001"], now)
+    assert [row["number"] for row in office.lookup(name="시험 손님", phone="01012345678")] == ["90000002"]
 
 
 # ---------------------------------------------------------------- 한글 키보드
@@ -125,13 +189,13 @@ def test_confirm_sells_seats_and_closed_bus_cannot_be_held():
 # ---------------------------------------------------------------- 예매표 출력
 def test_lookup_by_name_or_number_and_print_once():
     office = TicketOffice(NOW)
-    found = office.lookup(name="임예찬", phone="010-2007-2007", now=NOW)
+    found = office.lookup(name=tickets.BOOKER_NAME, phone=tickets.BOOKER_PHONE, now=NOW)
     assert [r["number"] for r in found] == ["12345678", "23456789"]
     assert office.lookup(number="1234-5678", now=NOW)[0]["seats"] == [7, 8]
     office.print_reservations(["12345678"], NOW)
     with pytest.raises(ValueError, match="이미 출력한 표"):
         office.lookup(number="12345678", now=NOW)
-    assert [r["number"] for r in office.lookup(name="임예찬", phone="010-2007-2007", now=NOW)] == ["23456789"]
+    assert [r["number"] for r in office.lookup(name=tickets.BOOKER_NAME, phone=tickets.BOOKER_PHONE, now=NOW)] == ["23456789"]
 
 
 def test_lookup_explains_why_nothing_can_be_printed():
@@ -376,13 +440,12 @@ def test_going_back_from_confirm_releases_seats(window):
 def test_print_reservation_by_name_and_phone(window):
     router, menu, panel = ticket_tab(window)
     panel.print_choice.click()
-    for key in "ㅇㅣㅁㅇㅖㅊㅏㄴ":
-        panel.lookup_keyboard.type(key)
-    assert panel.name_field.text() == "임예찬"
+    panel.name_field.setText(tickets.BOOKER_NAME)
+    assert panel.name_field.text() == tickets.BOOKER_NAME
     panel.lookup_keyboard.target = panel.phone_field
-    for key in "01020072007ㄱ":
+    for key in "01020000000ㄱ":
         panel.lookup_keyboard.type(key)                     # 휴대폰 번호 칸에는 숫자만 (11/04)
-    assert panel.phone_field.text() == "01020072007"
+    assert panel.phone_field.text() == "01020000000"
     panel.lookup()
     assert panel.page_name() == "result" and len(panel.reservation_buttons) == 2
     panel.reservation_buttons[1].click()                    # 하나만 출력

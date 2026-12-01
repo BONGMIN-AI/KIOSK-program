@@ -130,23 +130,23 @@ def run(vault) -> None:
 
 
 DEMO_EVENTS = [
-    {"name": "가을 더블 포인트", "start": "2026-10-20", "end": "2026-11-11", "categories": ["커피"],
-     "weekdays": "매일", "hours": "10-22", "rate": 3, "bonus_points": 200,
-     "min_order": 10000, "theme": "season",
-     "message": "커피 3% 적립 · 1만원 이상 구매 시 200P 추가 · 11/11까지"},
+    {"name": "커피 적립 행사", "start": "2026-10-20", "end": "2028-12-31", "categories": ["커피"],
+     "weekdays": "매일", "hours": "하루 종일", "rate": 3, "bonus_points": 200,
+     "min_order": 10000, "theme": "basic",
+     "message": "커피 3% 적립 · 1만원 이상 구매 시 200P 추가"},
     {"name": "할로윈 축제", "start": "2026-10-31", "end": "2026-10-31", "categories": [],
      "weekdays": "매일", "hours": "16-22", "rate": 0, "bonus_points": 300,
      "min_order": 0, "theme": "festival",
      "message": "할로윈 당일 16~22시 · 회원 주문 보너스 300P"},
-    {"name": "스마일 할인", "start": "2026-11-01", "end": "2027-02-28", "categories": [],
+    {"name": "스마일 할인", "start": "2026-11-01", "end": "2028-12-31", "categories": [],
      "weekdays": "매일", "hours": "하루 종일", "rate": 0, "bonus_points": 0,
      "min_order": 0, "smile_discount": 500, "theme": "basic",
      "message": "회원 얼굴 인식 후 미소를 보여주면 500원 할인"},
-    {"name": "가을 티타임", "start": "2026-11-07", "end": "2026-11-30", "categories": ["차"],
+    {"name": "평일 티타임", "start": "2026-11-07", "end": "2028-12-31", "categories": ["차"],
      "weekdays": "평일", "hours": "14-17", "rate": 4, "bonus_points": 0,
-     "min_order": 0, "theme": "season",
+     "min_order": 0, "theme": "basic",
      "message": "평일 오후 2~5시 · 따뜻한 차 4% 적립"},
-    {"name": "주말 디저트 보너스", "start": "2026-11-07", "end": "2026-12-27", "categories": ["디저트"],
+    {"name": "주말 디저트 보너스", "start": "2026-11-07", "end": "2028-12-31", "categories": ["디저트"],
      "weekdays": "주말", "hours": "11-20", "rate": 0, "bonus_points": 150,
      "min_order": 7000, "theme": "basic",
      "message": "주말 디저트 포함 7천원 이상 주문 시 150P 추가"},
@@ -156,6 +156,34 @@ DEMO_EVENTS = [
      "bonus_points": 300, "min_order": 12000, "theme": "festival",
      "message": "12월 음료 5% 적립 · 1만2천원 이상 300P 추가"},
 ]
+
+# 이전 시연 데이터가 금고에 저장된 경우에도, 이름·기간이 원본 그대로인 행사만 갱신한다.
+_OLD_DEMO_PERIODS = {
+    "가을 더블 포인트": ("2026-10-20", "2026-11-11", DEMO_EVENTS[0]),
+    "스마일 할인": ("2026-11-01", "2027-02-28", DEMO_EVENTS[2]),
+    "가을 티타임": ("2026-11-07", "2026-11-30", DEMO_EVENTS[3]),
+    "주말 디저트 보너스": ("2026-11-07", "2026-12-27", DEMO_EVENTS[4]),
+}
+
+
+def _extend_saved_demo_events(policy: dict) -> bool:
+    changed = False
+    for event in policy["events"]:
+        old = _OLD_DEMO_PERIODS.get(event["name"])
+        if not old or (event["start"], event["end"]) != old[:2]:
+            continue
+        sample = old[2]
+        event["name"] = sample["name"]
+        event["end"] = sample["end"]
+        if event.get("message") in (None, "", "커피 3% 적립 · 1만원 이상 구매 시 200P 추가 · 11/11까지"):
+            event["message"] = sample["message"]
+        if old[0] == "2026-10-20" and event.get("hours") == [10, 22]:
+            event["hours"] = None
+            event["theme"] = "basic"
+        if old[0] == "2026-11-07" and sample["name"] == "평일 티타임" and event.get("theme") == "season":
+            event["theme"] = "basic"
+        changed = True
+    return changed
 
 
 def add_demo_events(vault) -> None:
@@ -175,6 +203,12 @@ def enrich_existing_events(vault) -> None:
     from .policy import load_policy, upsert_event, validate_policy
 
     settings = vault.read("settings", default={})
+    if not settings.get("demo_events_2028_extended"):
+        policy = load_policy(settings)
+        if _extend_saved_demo_events(policy):
+            settings["point_policy"] = validate_policy(policy)
+        settings["demo_events_2028_extended"] = True
+        vault.write("settings", settings)
     if settings.get("demo_events_2026_enriched"):
         return
     policy = load_policy(settings)

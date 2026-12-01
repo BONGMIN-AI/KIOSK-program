@@ -104,7 +104,7 @@ def test_banner_alternates_event_and_approach_hint(window):
     idle.set_approach_hint(True)
     assert len(banner.messages) >= 4
     first = banner.current_text()
-    assert first.startswith("가을 더블 포인트") and banner.is_scrolling()
+    assert first.startswith("커피 적립 행사") and banner.is_scrolling()
     banner.show_next(animated=False)
     assert banner.current_text() == "가까이 오시면 자동으로 시작할 수 있어요"
     assert not banner.is_scrolling() and banner.switch_timer.isActive()   # 가운데 5초

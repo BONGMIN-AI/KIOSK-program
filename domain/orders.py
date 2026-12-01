@@ -8,7 +8,8 @@ from .coupons import issue as issue_coupon
 from .cart import cart_lines
 from .options import DRINK_CATEGORIES
 from .customers import add_point_history
-from .member_cards import add_stamp, card_point_bonus, card_price, has_card, purchase_card
+from .member_cards import (INVENTORY, add_stamp, card_point_bonus, card_price, check_can_buy,
+                           has_card, prepare_immediate_card, purchase_card)
 from .payment import change_breakdown, payment_status
 from .policy import calculate_points, load_policy, smile_amount
 from .tickets import is_saved, remember_route
@@ -25,7 +26,8 @@ def complete_order(vault, cart: dict, cash: int, customer_id: str | None = None,
                    coupon_id: str | None = None, use_points: int = 0,
                    now: datetime | None = None, change_to_points: bool = False,
                    also_write: dict | None = None, tickets: list | None = None, eco_cup: bool = False,
-                   smiled: bool = False, card_kind: str | None = None, takeout: bool | None = None) -> dict:
+                   smiled: bool = False, card_kind: str | None = None, takeout: bool | None = None,
+                   payment_method: str = "cash") -> dict:
     """현금이 충분할 때만 주문·재고·회원 카드를 한 번에 저장한다.
 
     현금이 부족하면 ValueError를 내고 아무것도 바꾸지 않는다.
@@ -36,9 +38,11 @@ def complete_order(vault, cart: dict, cash: int, customer_id: str | None = None,
     eco_cup=True이면(회원만) 개인 컵으로 받은 음료 1잔마다 에코 포인트(policy["eco_points"])를 더 준다 (C-10).
     tickets(승차권 탭에서 담은 승차권 묶음 목록)는 결제 금액에만 더하고 쿠폰·포인트·적립에서는 뺀다.
     card_kind('new' | 'reissue', 회원만)는 장바구니의 회원카드 값이다. 승차권처럼 할인·적립에서 빼고,
-    결제가 끝나면 카드 기록('미사용')을 만든다. 카드를 등록한 회원은 주문마다 스탬프 1개 (11/03).
+    사전 등록 카드가 있으면 결제 시 즉시 회원에게 연결하고, 없으면 기존 '미사용' 기록을 만든다.
+    카드를 등록한 회원은 주문마다 스탬프 1개를 받는다.
     이동 정보에 동의한 회원(extra["travel_consent"])이면 회원 카드 trips에 기록만 남긴다.
     회원이 '저장'을 고른 노선(ticket["save_route"])이나 이미 저장한 노선은 My Menu용 saved_routes를 고친다.
+    payment_method='demo_card'는 QR 주문 시연용이다. 실제 승인·청구 없이 주문을 저장한다.
     """
     now = now or datetime.now()
     tickets = tickets or []
@@ -54,6 +58,8 @@ def complete_order(vault, cart: dict, cash: int, customer_id: str | None = None,
     customer = customers.get(customer_id) if customer_id else None
     if card_kind and customer is None:
         raise ValueError("회원카드는 회원만 살 수 있습니다")
+    if card_kind:
+        check_can_buy(vault, customer, card_kind)
     if change_to_points and customer is None:
         raise ValueError("잔돈 포인트 적립은 회원만 할 수 있습니다")
     settings = vault.read("settings", default=dict(schema.DEFAULT_SETTINGS))
@@ -64,13 +70,27 @@ def complete_order(vault, cart: dict, cash: int, customer_id: str | None = None,
 
     ticket_total = sum(ticket["total"] for ticket in tickets)
     card_total = card_price(card_kind, policy) if card_kind else 0
-    payment = payment_status(benefit["final_total"] + ticket_total + card_total, cash)
+    preloaded_cards = vault.exists(INVENTORY) if card_kind else False
+    if payment_method == "demo_card":
+        # QR 주문 시연용: 실제 승인·청구 없이 카드 버튼을 누르면 결제가 끝난 것처럼 진행한다.
+        payment = payment_status(benefit["final_total"] + ticket_total + card_total,
+                                 benefit["final_total"] + ticket_total + card_total)
+    elif payment_method == "cash":
+        payment = payment_status(benefit["final_total"] + ticket_total + card_total, cash)
+    else:
+        raise ValueError("지원하지 않는 결제 방식입니다")
     if not payment["paid"]:
         raise ValueError(f"현금이 {payment['shortage']:,}원 부족합니다")
 
     order_number = int(settings.get("next_order_number", 1))
     order_id = f"O{order_number:04d}"
     settings["next_order_number"] = order_number + 1
+
+    prepared_card_datasets = {}
+    if card_kind and preloaded_cards:
+        # 결제 주문의 음료에도 카드 적립과 첫 스탬프를 적용한다.
+        prepared_card_datasets = prepare_immediate_card(
+            vault, customers, customer_id, card_kind, order_id, card_total, now)
 
     for line in lines:
         item = menu[line["menu_id"]]
@@ -159,6 +179,7 @@ def complete_order(vault, cart: dict, cash: int, customer_id: str | None = None,
         "tickets": tickets,
         "ticket_total": ticket_total,
         "cash": cash,
+        "payment_method": payment_method,
         "change": cash_change,
         "change_breakdown": change_breakdown(cash_change),
         "change_points": change_points,
@@ -176,9 +197,10 @@ def complete_order(vault, cart: dict, cash: int, customer_id: str | None = None,
     datasets = {"orders": orders, "menu": menu, "settings": settings}
     if customer:
         datasets["customers"] = customers
+    datasets.update(prepared_card_datasets)
     datasets.update(also_write or {})
     write_together(vault, datasets)
-    if card_kind:                                   # 카드 기록 '미사용' (카드는 음료와 함께 받는다)
+    if card_kind and not preloaded_cards:           # 사전 등록 카드가 없던 기존 흐름
         purchase_card(vault, customer_id, card_kind, order_id, card_total, now)
     if stamp and stamp["coupon"]:                   # 스탬프를 다 모았다 → 음료 무료 쿠폰
         issue_coupon(vault, [customer_id], stamp["coupon"]["id"], "자동", reason="회원카드 스탬프", today=now.date())

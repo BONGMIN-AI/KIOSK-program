@@ -6,7 +6,7 @@ rem - If the program stops unexpectedly (exit code not 0), it starts again after
 rem - If staff ends it normally (KIOSK exit button or Ctrl+Shift+Q, exit code 0), it stays closed.
 rem - To start automatically when Windows boots: press Win+R, type  shell:startup , and put a
 rem   shortcut to this file in that folder (see docs/KIOSK_CRASH_SAFETY.md).
-rem Add  --demo  after the file name to run with in-memory sample data, e.g.  run_kiosk.bat --demo
+rem The default run uses the prepared in-memory demonstration state.
 
 chcp 65001 >nul
 cd /d "%~dp0.."

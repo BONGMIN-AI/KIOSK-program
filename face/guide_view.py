@@ -222,6 +222,19 @@ def compose(frame, face, count: int, challenges, calibrated: bool, step: int,
         alert = "얼굴을 타원 안에 맞춰 주세요 (너무 멀면 조금 가까이)"
     # 10/29: 등록도 로그인처럼 카메라 영상 대신 얼굴 기호만 (타원에 맞추기 어렵다는 의견). 50cm 안이면 된다.
     left = draw_face_id(progress, face is not None, done)
+    if purpose == "LOGIN" and face is not None and not done:
+        from time import monotonic
+        phase = (monotonic() % 1.35) / 1.35
+        cx, cy = ROI_CENTER
+        offset = round((2 * phase - 1) * 76)
+        for trail in range(9, -1, -1):
+            dy = offset - trail
+            if abs(dy) >= 77:
+                continue
+            span = int((77 ** 2 - dy ** 2) ** .5)
+            strip = left[cy + dy, cx - span:cx + span + 1]
+            opacity = .86 if trail < 2 else .38 * (1 - trail / 10)
+            strip[:] = strip * (1 - opacity) + np.array((180, 240, 42)) * opacity
     if face is not None and roi_color == RED:
         alert = ""              # 타원에 맞출 필요가 없다
     right = render_panel(PURPOSE_TITLES.get(purpose, purpose), labels, current, alert, progress)

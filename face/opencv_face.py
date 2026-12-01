@@ -1,4 +1,4 @@
-"""로컬 얼굴 등록·로그인 (10/29 교체: YuNet 검출 + ArcFace 비교 + MiniFASNet 사진 판정).
+"""로컬 얼굴 등록·로그인 (SCRFD 검출 + ArcFace 비교 + MiniFASNet 사진 판정).
 
 얼굴 인증 세부 흐름 (docs/FACE_AUTH_FLOW.md):
   F1 카메라 → F2 50cm 안 얼굴 한 명 → F3 가림(마스크·선글라스·모자챙) → F4 품질(거리·정면·밝기·흔들림)
@@ -26,6 +26,7 @@ from core.schema import now_iso
 from . import FaceError, SpoofError, guide_view, quality
 from .depth_check import DepthVote, RealSenseCamera, judge, realsense_available, sample_depth
 from .engines import AntiSpoof, ArcFace
+from .scrfd import SCRFDDetector
 
 ALGORITHM = "ArcFace-w600k_r50"
 # 얼굴 유사도 기준 (ArcFace 코사인). 공개 사진 시험에서 같은 사람 0.9 이상, 다른 사람 0.05 안팎.
@@ -46,7 +47,7 @@ COVERED_GIVE_UP_FRAMES = 90    # 마스크·선글라스가 약 3초 계속 보�
 NEAR_DISTANCE_M = 0.55         # D435: 코까지 거리
 NEAR_FACE_WIDTH = 120          # 웹캠(640x480): 얼굴 폭이 이보다 작으면 50~60cm보다 멀다
 FAR_ALERT = "카메라 앞 50cm 안으로 와 주세요"
-# 스마일 할인 (11/02 B9): YuNet 점 5개 중 입꼬리 사이 / 두 눈 사이 비율. 웃으면 입이 옆으로 넓어진다.
+# 스마일 할인 (11/02 B9): 검출기의 5점 중 입꼬리 사이 / 두 눈 사이 비율. 웃으면 입이 옆으로 넓어진다.
 # 처음 몇 장의 평소 얼굴보다 SMILE_RISE배 넓어지거나 SMILE_RATIO를 넘은 시간을 모아 SMILE_HOLD초가 되면 통과.
 # 11/03 시험: D435 앞 0.71m에서 평소 비율 0.89~0.92 → 예전 기준(50cm 안 · 1.12배 · 1.0)으로는 얼굴을 아예 못 찾았다.
 # 기준을 1.05배 · 0.98로 낮추고, 거리(50cm 안)를 넘으면 지금 거리를 알려 준다. 현장에서는 KIOSK_SMILE_RATIO로 바꾼다.
@@ -54,7 +55,7 @@ SMILE_SECONDS = 20             # 이 안에 성공 못 하면 다시 누르게
 SMILE_HOLD = 3.0               # 11/03: 3초 동안 웃음을 이어 가면 성공
 SMILE_RISE = 1.05
 SMILE_MAX_M = 0.5              # 미소 미션도 50cm 안 (11/03 시험 의견) · 거리를 안내한다
-SMILE_SCORE = 0.75             # 미소 미션 동안은 얼굴 찾기 기준을 조금 낮춘다 (로그인 0.9)
+SMILE_SCORE = 0.5              # SCRFD 로그인과 같은 기준. 미소 전용 완화는 현장 측정 후 결정한다.
 SMILE_BASE_FRAMES = 8              # 평소 얼굴: 처음 8장의 가운데 값 (한두 장 튀어도 괜찮게)
 ANTISPOOF_MODELS = (           # (모델, 얼굴 박스를 넓히는 배수)
     (config.FACE_ANTISPOOF_V2_PATH, 2.7),
@@ -96,7 +97,7 @@ def judge_login(samples, stored, others, threshold):
 
 
 def smile_ratio(face) -> float:
-    """입꼬리 사이 거리 / 두 눈 사이 거리 (YuNet 점: 4-7 두 눈, 10-13 두 입꼬리)."""
+    """입꼬리 사이 거리 / 두 눈 사이 거리 (4-7 두 눈, 10-13 두 입꼬리)."""
     eyes = float(np.hypot(face[6] - face[4], face[7] - face[5]))
     mouth = float(np.hypot(face[12] - face[10], face[13] - face[11]))
     return mouth / eyes if eyes > 1 else 0.0
@@ -116,10 +117,8 @@ def check_models() -> None:
 def load_models():
     """모델 검사·불러오기는 처음 한 번만 한다 (ArcFace는 170MB라 매번 읽으면 느리다)."""
     check_models()
-    detector = cv2.FaceDetectorYN.create(
-        "ONNX", config.FACE_DETECTOR_PATH.read_bytes(), b"", (320, 240), 0.9, 0.3, 5000
-    )
     try:
+        detector = SCRFDDetector(config.FACE_DETECTOR_PATH)
         return detector, ArcFace(config.FACE_ARCFACE_PATH), AntiSpoof(ANTISPOOF_MODELS)
     except ImportError as exc:
         raise FaceError("onnxruntime이 없습니다. requirements.txt를 다시 설치하세요") from exc
@@ -258,7 +257,7 @@ class OpenCVFace:
             on_status("웃음을 찾지 못했어요")
             return False
         finally:
-            self.detector.setScoreThreshold(0.9)
+            self.detector.setScoreThreshold(0.5)
             if cap is not None and not borrowed:
                 cap.release()
             if depth_camera is not None and not borrowed:
@@ -375,7 +374,7 @@ class OpenCVFace:
                         # '진짜'로 나온 프레임의 얼굴만 비교에 쓴다.
                         live_ok = self.antispoof.is_real(frame, face)
                         if depth is not None:
-                            live_ok = live_ok and judge(depth, face).ok
+                            live_ok = live_ok or judge(depth, face).ok
                         live_vote.add(live_ok)
                         spoof_fails = 0 if live_ok else spoof_fails + 1
                         if spoof_fails >= SPOOF_GIVE_UP_FRAMES:

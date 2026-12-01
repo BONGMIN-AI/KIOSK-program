@@ -36,9 +36,9 @@ BUTTON_HEIGHT = 56
 EVENT_HEIGHT = 56  # 대기 그림의 손가락 아이콘을 가리지 않는 높이
 FROM_POLICY = "from_policy"   # 이벤트를 운영자 정책(settings)에서 읽으라는 표시
 EXAMPLE_EVENT = {
-    "name": "가을 더블 포인트",
-    "theme": "season",
-    "message": "회원은 커피 3% 적립 + 1만원 이상 200P · 10/31까지",
+    "name": "커피 적립 행사",
+    "theme": "basic",
+    "message": "커피 3% 적립 · 1만원 이상 구매 시 200P 추가",
 }
 CREAM = "#FBF5EE"   # 사진 자리·장바구니 줄 바탕
 WARN_BG = "#FBE3D0"   # 실패·알레르기 안내 상자

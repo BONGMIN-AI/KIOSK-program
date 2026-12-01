@@ -16,17 +16,53 @@
 """
 import random
 import zlib
+import json
+import os
 from datetime import date, datetime, time, timedelta
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 ORIGIN = "서울경부"
-# 시연 예매자 (11/04 회의: 예매표는 이름 + 휴대폰 번호로 찾는다). 팀원 임예찬이 비회원으로 보여 준다.
-BOOKER_NAME, BOOKER_PHONE = "임예찬", "010-2007-2007"
+# 로컬 조회 예시. 임예찬의 실제 시연용 예매는 모바일에서 새로 만든다.
+BOOKER_NAME, BOOKER_PHONE = "가상승객", "010-2000-0000"
 OTHER_NAME, OTHER_PHONE = "김공학", "010-0315-0315"        # 이미 출력 · 출발 지남 안내를 보여 주는 표
 
 
 def phone_digits(text):
     """'010-2007-2007' · '01020072007' → '01020072007'."""
     return "".join(ch for ch in (text or "") if ch.isdigit())
+
+
+def public_ticket_request(path, query):
+    """Read/mark a web reservation using the private kiosk sync token."""
+    if os.environ.get("COFFEE_SPOON_PRACTICE") == "1":
+        raise ValueError("연습 모드에서는 웹 예매를 조회·출력하지 않습니다")
+    root = Path(__file__).resolve().parents[1]
+    site_file = root / "public_site_url.txt"
+    token_file = root / "data" / "cloud_sync_token.txt"
+    if not site_file.is_file() or not token_file.is_file():
+        raise ValueError("모바일 예매 조회 설정이 없습니다")
+    site = site_file.read_text(encoding="utf-8").strip().rstrip("/")
+    token = token_file.read_text(encoding="utf-8").strip()
+    if not site.startswith("https://") or not token:
+        raise ValueError("모바일 예매 조회 설정이 올바르지 않습니다")
+    payload = {"number": query} if isinstance(query, str) else query
+    request = Request(site + path, data=json.dumps(payload).encode("utf-8"),
+                      headers={"Authorization": "Bearer " + token,
+                               "Content-Type": "application/json", "Accept": "application/json",
+                               "User-Agent": "Mozilla/5.0"}, method="POST")
+    try:
+        with urlopen(request, timeout=8) as response:
+            return json.load(response)
+    except HTTPError as error:
+        try:
+            message = json.load(error).get("error", "모바일 예매를 조회하지 못했습니다")
+        except (ValueError, OSError):
+            message = "모바일 예매를 조회하지 못했습니다"
+        raise ValueError(message) from error
+    except (URLError, TimeoutError, OSError) as error:
+        raise ValueError("모바일 예매 서버에 연결할 수 없습니다 · 인터넷 연결을 확인해 주세요") from error
 SALES_CLOSE_MINUTES = 10       # 출발 10분 전 판매·출력 마감
 HOLD_SECONDS = 5 * 60          # 고른 좌석을 잡아 두는 시간
 MAX_PASSENGERS = 6
@@ -46,6 +82,8 @@ DESTINATIONS = [
     ("대전도룡", 13900, 130, 60, 4),
     ("천안", 9200, 70, 30, 5),
     ("청주", 11700, 100, 30, 5),
+    ("진천", 10000, 90, 60, 5),
+    ("상주", 21000, 170, 60, 7),
     ("세종", 12600, 110, 60, 4),
     ("공주", 13000, 115, 60, 6),
     ("전주", 20800, 165, 30, 7),
@@ -60,7 +98,7 @@ TERMINAL_NAMES = [ORIGIN] + DESTINATION_NAMES
 # 서울경부를 (0, 0)으로 둔 대략의 위치 (동쪽 x, 북쪽 y, km). 서울경부가 아닌 노선의 요금·시간을 어림한다.
 POSITIONS = {
     "서울경부": (0, 0), "천안": (10, -85), "대전복합": (25, -140), "대전청사": (20, -138),
-    "대전도룡": (22, -132), "청주": (45, -110), "세종": (10, -120), "공주": (-15, -125),
+    "대전도룡": (22, -132), "청주": (45, -110), "진천": (55, -90), "상주": (80, -160), "세종": (10, -120), "공주": (-15, -125),
     "전주": (-10, -195), "광주": (-60, -270), "동대구": (130, -210), "부산": (165, -290),
     "진주": (85, -280), "포항": (205, -200),
 }
@@ -402,12 +440,23 @@ class TicketOffice:
             number = number.replace("-", "").strip()
             if not number:
                 raise ValueError("예매번호를 입력해 주세요")
+            if len(number) == 8 and number.startswith("90"):
+                remote = public_ticket_request("/api/kiosk/tickets/lookup", number)["reservation"]
+                self.reservations[number] = remote
+                bus_id = f"{remote['depart'][:10]}|{remote['origin']}|{remote['destination']}|{remote['depart'][11:16]}"
+                self.sold.setdefault(bus_id, set()).update(remote["seats"])
             found = [self.reservations[number]] if number in self.reservations else []
         else:
             name, phone = (name or "").strip(), phone_digits(phone)
             if not name or not phone.startswith("01") or len(phone) not in (10, 11):
-                raise ValueError(f"이름과 휴대폰 번호를 입력해 주세요 (예: {BOOKER_PHONE})")
-            found = [r for r in self.reservations.values() if r["name"] == name and r["phone"] == phone]
+                raise ValueError("이름과 휴대폰 번호를 입력해 주세요")
+            found = [r for r in self.reservations.values()
+                     if not r["number"].startswith("90") and r["name"] == name and r["phone"] == phone]
+            if os.environ.get("COFFEE_SPOON_PRACTICE") != "1":
+                remote = public_ticket_request("/api/kiosk/tickets/by-person", {"name": name, "phone": phone})
+                for reservation in remote["reservations"]:
+                    self.reservations[reservation["number"]] = reservation
+                    found.append(reservation)
         if not found:
             raise ValueError("조회된 예매가 없어요 · 입력한 내용을 확인해 주세요")
         usable, reasons = [], []
@@ -434,7 +483,10 @@ class TicketOffice:
             if reservation is None:
                 raise ValueError("조회된 예매가 없어요")
             self.lookup(number=number, now=now)       # 그 사이 마감·출력됐으면 여기서 멈춘다
-            result.append(reservation)
+            result.append(self.reservations[number])  # 웹 예매는 조회 때 최신 객체로 교체된다.
+        for reservation in result:
+            if reservation["number"].startswith("90"):
+                public_ticket_request("/api/kiosk/tickets/printed", reservation["number"])
         for reservation in result:
             reservation["printed"] = True
         return result

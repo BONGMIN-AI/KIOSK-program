@@ -241,6 +241,7 @@ class IdleScreen(QWidget):
         self.choice_background = QPixmap()
         self.background_files = None
         self.logo, self.logo_front, self.logo_offset = self.logo_layers()
+        self.mobile_qr = QPixmap(str(theme.ASSETS / "mobile_order_qr.png"))
         self.scaled_background = None
         self.scaled_choice_background = None
         self.choice_prompt_started = 0.0
@@ -416,6 +417,7 @@ class IdleScreen(QWidget):
         self.draw_shadow(painter)
         self.draw_logo(painter)
         if self.dine_choice.isVisible():
+            self.draw_mobile_qr(painter)
             elapsed = max(0.0, self.seconds() - self.choice_prompt_started)
             progress = min(1.0, elapsed / CHOICE_PROMPT_SECONDS)
             eased = 1.0 - (1.0 - progress) ** 3
@@ -428,6 +430,40 @@ class IdleScreen(QWidget):
         else:
             self.draw_fitted_text(painter, self.start_text(), self.to_screen(START_BOX),
                                   theme.BROWN, 40, bold=True)
+
+    def draw_mobile_qr(self, painter):
+        """매장·포장 선택과 함께 왼쪽 위에 모바일 주문 QR을 표시한다."""
+        if self.mobile_qr.isNull():
+            return
+        scale = min(self.width() / IMAGE_SIZE[0], self.height() / IMAGE_SIZE[1])
+        box = QRectF(24 * scale, 124 * scale, 230 * scale, 270 * scale)
+        if self.dine_choice.opacity is not None:
+            alpha = self.dine_choice.opacity.opacity()
+        else:
+            alpha = 1.0
+        painter.save()
+        painter.setOpacity(alpha)
+        painter.setPen(QPen(QColor(theme.CARAMEL), max(1.0, 2 * scale)))
+        painter.setBrush(QColor(255, 253, 249, 245))
+        painter.drawRoundedRect(box, 18 * scale, 18 * scale)
+        title = {"한국어": "모바일 주문 / 결제", "English": "Mobile order / pay",
+                 "日本語": "モバイル注文・決済", "中文": "手机点单 / 支付"}.get(self.language, "모바일 주문 / 결제")
+        painter.setPen(QColor(theme.BROWN))
+        font = theme.font(max(14, round(20 * scale)), bold=True)
+        painter.setFont(font)
+        painter.drawText(QRectF(box.x() + 8 * scale, box.y() + 10 * scale,
+                               box.width() - 16 * scale, 34 * scale),
+                         Qt.AlignmentFlag.AlignCenter, title)
+        qr_box = QRectF(box.x() + 27 * scale, box.y() + 52 * scale,
+                        176 * scale, 176 * scale)
+        painter.drawPixmap(qr_box, self.mobile_qr, QRectF(self.mobile_qr.rect()))
+        painter.setFont(theme.font(max(12, round(15 * scale))))
+        painter.drawText(QRectF(box.x() + 8 * scale, box.y() + 235 * scale,
+                               box.width() - 16 * scale, 25 * scale),
+                         Qt.AlignmentFlag.AlignCenter,
+                         {"한국어": "QR을 스캔하세요", "English": "Scan the QR code",
+                          "日本語": "QRをスキャン", "中文": "扫描二维码"}.get(self.language, "QR을 스캔하세요"))
+        painter.restore()
 
     def draw_logo(self, painter):
         if self.logo.isNull():               # 그림 파일이 없어도 멈추지 않는다

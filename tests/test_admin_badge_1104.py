@@ -1,4 +1,4 @@
-"""11/04 회의: 관리자 카드 — 대면 운영자 얼굴 확인 → 바로 운영자 화면. 회원 카드로 등록되지 않는다."""
+"""등록된 관리자 카드는 비밀번호·얼굴 확인 없이 운영자 화면으로 간다."""
 import os
 import sys
 
@@ -35,14 +35,10 @@ def window():
     app.processEvents()
 
 
-def test_admin_card_goes_to_admin_after_face(badge, window):
+def test_admin_card_goes_directly_to_admin(badge, window):
     router = window.router
-    from PySide6.QtWidgets import QApplication
     router.show_screen("idle")
     router.card_scanned("ADM1N001")
-    assert router.current_name == "admin_login"              # 운영자 로그인 화면으로 가서 그 안에서 얼굴 확인
-    for _ in range(5):
-        QApplication.processEvents()
     assert router.current_name == "admin" and router.admin_id == "admin"
 
 
@@ -52,7 +48,7 @@ def test_admin_card_never_links_to_member(badge, window):
     router.session.login(member)
     router.show_screen("menu")
     router.card_scanned("ADM1N001")
-    assert router.current_name == "menu" and "처음 화면" in router.notice.text()
+    assert router.current_name == "admin" and router.admin_id == "admin"
     assert not any(c.get("extra", {}).get("card_hash") for c in router.session.vault.read("customers").values()
                    if c["id"] == member["id"])
 

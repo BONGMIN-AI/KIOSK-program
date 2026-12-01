@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import config
 
 BUFFALO_L = "https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip"
+BUFFALO_SC = "https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_sc.zip"
 ANTISPOOF = "https://github.com/yakhyo/face-anti-spoofing/releases/download/weights/{}.onnx"
 
 
@@ -37,6 +38,9 @@ def download(url: str) -> bytes:
 
 def main():
     config.MODEL_DIR.mkdir(exist_ok=True)
+    if not config.FACE_DETECTOR_PATH.exists():
+        with zipfile.ZipFile(io.BytesIO(download(BUFFALO_SC))) as pack:
+            save(config.FACE_DETECTOR_PATH, pack.read("det_500m.onnx"), config.FACE_DETECTOR_SHA256)
     if not config.FACE_ARCFACE_PATH.exists():
         with zipfile.ZipFile(io.BytesIO(download(BUFFALO_L))) as pack:
             save(config.FACE_ARCFACE_PATH, pack.read("w600k_r50.onnx"), config.FACE_ARCFACE_SHA256)

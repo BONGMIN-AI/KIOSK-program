@@ -94,8 +94,8 @@ class CameraPresence:
             import cv2
             import config
             from .depth_check import RealSenseCamera, realsense_available, sample_depth
-            detector = cv2.FaceDetectorYN.create(
-                "ONNX", config.FACE_DETECTOR_PATH.read_bytes(), b"", (320, 240), 0.8, 0.3, 5000)
+            from .scrfd import SCRFDDetector
+            detector = SCRFDDetector(config.FACE_DETECTOR_PATH)
         except Exception:                    # 모델·모듈이 없으면 감지 없이 돈다
             self.working = False
             self._released.set()

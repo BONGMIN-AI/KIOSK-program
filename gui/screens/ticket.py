@@ -456,7 +456,7 @@ class TicketPanel(QStackedWidget):
                      f"· 오늘부터 {tickets.DAYS_AHEAD}일 안의 표 · 출발 {tickets.SALES_CLOSE_MINUTES}분 전까지 판매·출력",
                      "· 할인(경로·보훈·군인·장애인)은 승차 때 증명서 확인",
                      "· 취소·환불은 터미널 매표소 · 승차권은 카페 쿠폰·포인트 할인 제외",
-                     "· 시연용 시간표·좌석이에요 (실제 버스 회사와 연결되지 않음)"):
+                     "· 시간표·좌석은 버스 회사와 연결되지 않습니다"):
             inner.addWidget(wrapped(text, 15))
         column.addWidget(rules)
         column.addStretch()
@@ -512,8 +512,6 @@ class TicketPanel(QStackedWidget):
         column.addWidget(button("조회", "primary", self.lookup))
         self.lookup_message = message_label()
         column.addWidget(self.lookup_message)
-        column.addWidget(wrapped(f"시연용 예매: {tickets.BOOKER_NAME} · {tickets.BOOKER_PHONE}  /  예매번호 12345678",
-                                 14, muted=True))
         self.lookup_keyboard = HangulKeyboard()
         self.lookup_keyboard.attach(self.name_field, self.phone_field, self.number_field)
         column.addWidget(self.lookup_keyboard)

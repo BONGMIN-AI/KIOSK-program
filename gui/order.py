@@ -29,6 +29,8 @@ CASH_RECORD = "cash_session"    # 지금 손님이 넣은 현금. 키오스크�
 class OrderSession:
     def __init__(self, vault):
         self.vault = vault
+        self.on_local_sale = None
+        self.on_favorite_change = None
         self._inserted = 0
         self.office = TicketOffice()   # 시연용 승차권 판매소 (프로그램이 켜져 있는 동안 판 좌석을 기억)
         self.tickets = []
@@ -193,6 +195,9 @@ class OrderSession:
     def toggle_like(self, menu_id):
         liked = toggle_like(self.vault, self.customer["id"], menu_id)
         self.reload_customer()
+        if self.on_favorite_change is not None:
+            self.on_favorite_change({"id": self.customer["id"], "kind": "likes",
+                                     "menu_id": menu_id, "liked": liked})
         return liked
 
     def caffeine(self, today=None):
@@ -287,6 +292,9 @@ class OrderSession:
     def forget_route(self, origin, destination):
         forget_route(self.vault, self.customer["id"], origin, destination)
         self.reload_customer()
+        if self.on_favorite_change is not None:
+            self.on_favorite_change({"id": self.customer["id"], "kind": "routes",
+                                     "origin": origin, "destination": destination, "saved": False})
 
     def expire_tickets(self, now=None):
         """좌석 잡아 둔 시간이 끝난 승차권을 장바구니에서 빼고, 뺀 것을 돌려준다."""
@@ -384,6 +392,8 @@ class OrderSession:
         for ticket in self.tickets:                # 잡아 둔 좌석을 판 좌석으로
             self.office.confirm(ticket["hold_id"], now)
         self.last_order = order
+        if order.get("lines") and self.on_local_sale is not None:
+            self.on_local_sale(order)
         self.cart = {}
         self.tickets = []
         self._inserted = 0
@@ -392,4 +402,12 @@ class OrderSession:
         self.smiled = False
         self.card_kind = None
         self.reload_customer()
+        if self.is_member() and self.on_favorite_change is not None:
+            for ticket in tickets:
+                route = next((item for item in self.saved_routes()
+                              if item["origin"] == ticket["origin"] and item["destination"] == ticket["destination"]), None)
+                if route is not None:
+                    self.on_favorite_change({"id": self.customer["id"], "kind": "routes",
+                                             "origin": ticket["origin"], "destination": ticket["destination"],
+                                             "saved": True, "route": route})
         return order

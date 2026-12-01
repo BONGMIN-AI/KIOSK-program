@@ -248,13 +248,9 @@ class AdminLoginScreen(QWidget):
         layout.addLayout(body, 1)
         layout.addLayout(nav_bar(router, lambda: router.show_screen("home")))
 
-    def on_show(self, badge=False):
-        """badge=True: 관리자 카드를 대고 들어왔다 (11/04) → 바로 이 화면 안에서 운영자 얼굴 확인."""
+    def on_show(self):
         self.password.clear()
         self.message.setText("")
-        if badge:
-            self.admin_id.setText(admin_badge.ADMIN_ID)
-            QTimer.singleShot(0, self, lambda: self.face_login(badge=True))
 
     # 화면 안 얼굴 확인 (회원 로그인 화면과 같은 방식)
     def begin_face(self, text):
@@ -306,17 +302,17 @@ class AdminLoginScreen(QWidget):
             self.password.clear()
         self.enter(admin_id, "비밀번호")
 
-    def face_login(self, badge=False):
-        """운영자 얼굴 확인. badge=True면 관리자 카드에 같이 저장한 얼굴(data/admin_badge.bin)과 비교한다."""
-        admin_id = admin_badge.ADMIN_ID if badge else self.admin_id.text().strip().lower()
-        key = admin_badge.ADMIN_KEY if badge else auth.admin_face_key(admin_id)
+    def face_login(self):
+        """운영자가 얼굴 로그인을 직접 선택했을 때만 확인한다."""
+        admin_id = self.admin_id.text().strip().lower()
+        key = auth.admin_face_key(admin_id)
         # 주 관리자 얼굴은 재실행해도 남는 관리자 카드 금고에 저장돼 있다.
         # 시연 모드의 회원 금고는 매번 새로 만들어지므로 여기서 읽으면 얼굴 로그인이 끊긴다.
         persistent_admin = admin_id == admin_badge.ADMIN_ID and key in admin_badge.load().get("face_profiles", {})
-        face_vault = admin_badge.BadgeVault() if badge or persistent_admin else None
+        face_vault = admin_badge.BadgeVault() if persistent_admin else None
         scores = []
         self.message.setText("")
-        self.begin_face("관리자 카드 확인 · 카메라를 켜는 중이에요…" if badge else "카메라를 켜는 중이에요…")
+        self.begin_face("카메라를 켜는 중이에요…")
         try:
             matched = self.router.run_face(lambda provider: provider.identify_face(key, scores.append),
                                            viewer=self.show_face, on_step=self.show_step,
@@ -332,7 +328,7 @@ class AdminLoginScreen(QWidget):
             return
         if score:
             print(f"[운영자 얼굴 로그인] {admin_id} · {score}", flush=True)
-        self.enter(admin_id, "관리자 카드 + 얼굴" if badge else "얼굴")
+        self.enter(admin_id, "얼굴")
 
     def enter(self, admin_id, how):
         self.router.admin_id = admin_id
@@ -806,6 +802,9 @@ class AdminScreen(QWidget):
                          "caffeine_mg": 0 if category == "디카페인" else old.get("caffeine_mg", 0)}
         self.vault().write("menu", menu)
         self.router.audit("menu_save", menu_id)
+        sync = getattr(self.router.window(), "cloud_sync", None)
+        if old and old.get("stock") != stock and sync is not None:
+            sync.publish_stock(menu_id, stock)
         self.editing_menu = menu_id
         self.load_menu()
         self.done(f"'{name}' 저장했어요")

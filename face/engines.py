@@ -32,7 +32,7 @@ def _session(path):
 
 
 def landmarks(face) -> np.ndarray:
-    """YuNet 결과에서 5점을 ArcFace 순서(화면 기준 왼쪽 → 오른쪽)로 꺼낸다."""
+    """얼굴 검출 결과에서 5점을 ArcFace 순서(화면 기준 왼쪽 → 오른쪽)로 꺼낸다."""
     points = np.asarray(face[4:14], dtype=np.float32).reshape(5, 2)
     eyes = points[:2][np.argsort(points[:2, 0])]
     mouth = points[3:5][np.argsort(points[3:5, 0])]

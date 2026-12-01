@@ -73,8 +73,9 @@ def test_reservation_zero_won_and_first_card_tap(window):
     menu.show_category("승차권")
     panel = menu.ticket_panel
     panel.open_lookup()
-    panel.name_field.setText("임예찬")
-    panel.phone_field.setText("01020072007")
+    from domain.tickets import BOOKER_NAME, BOOKER_PHONE
+    panel.name_field.setText(BOOKER_NAME)
+    panel.phone_field.setText(BOOKER_PHONE)
     panel.lookup()
     panel.print_selected()
     assert session.tickets and session.total() == 0

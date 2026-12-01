@@ -9,7 +9,7 @@ from core import schema
 from core.validators import normalize_phone
 from .allergens import ALLERGENS, normalize, normalize_all
 
-MEMBER_PASSWORD_ITERATIONS = 120_000
+MEMBER_PASSWORD_ITERATIONS = 100_000  # 공개 Worker의 PBKDF2 최대 반복 횟수와 일치
 
 
 def normalize_login_id(raw: str) -> str:

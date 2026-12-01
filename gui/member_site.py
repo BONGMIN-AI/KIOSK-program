@@ -1,7 +1,6 @@
-"""QR 회원 페이지 (11/04 회의): 키오스크 옆에 붙인 QR을 휴대폰으로 찍으면 열리는 작은 웹 페이지.
+"""QR 회원·주문 페이지: 키오스크 옆 QR로 휴대폰에서 가입하고 주문한다.
 
-회원가입 · 로그인 · 내 정보 보기 · 고치기(닉네임 · 전화번호 · 생일 · 알레르기 · 마케팅 동의 · 비밀번호)만 한다.
-주문 기능은 없다. 키오스크 프로그램 안에서 뒤 스레드로 돌고 키오스크와 같은 금고(회원 데이터)를 쓴다.
+키오스크 프로그램 안에서 뒤 스레드로 돌고 키오스크와 같은 금고를 쓴다.
 그래서 휴대폰으로 가입하면 바로 키오스크에서 그 아이디로 로그인할 수 있다.
 
 추가 설치 없이 파이썬 기본 http.server로 만든다 (Flask 대신). 같은 와이파이에 있는 휴대폰에서
@@ -9,6 +8,7 @@ http://(이 PC 주소):8080 으로 들어온다. QR 그림은 tools/make_qr.py�
 시연용이라 https가 아니다. 실제 매장이라면 https와 로그인 횟수 제한을 더해야 한다.
 """
 import html
+import json
 import secrets
 import socket
 import threading
@@ -21,9 +21,12 @@ from urllib.parse import parse_qs
 from core.validators import normalize_phone
 from domain.allergens import ALLERGENS
 from domain.benefits import coupons_of
+from domain.cart import add_item
 from domain.customers import (login_with_password, register_customer, update_member_info, validate_password_pair,
                               verify_member_password, hash_member_password)
 from domain.titles import title_name
+from domain.orders import complete_order
+from gui.mobile_order import image_for, menu_payload, order_page
 
 PORT = 8080
 SESSION_SECONDS = 30 * 60
@@ -94,6 +97,7 @@ class MemberSite:
         self.vault_getter = vault_getter       # () -> 지금 키오스크 금고 (잠금 해제 전이면 None)
         self.port = port
         self.sessions = {}                     # 쿠키 값 -> (회원 번호, 만료 시각)
+        self.order_tokens = {}                 # 주문 화면별 1회용 토큰 -> 주문 결과 (중복 클릭 방지)
         self.server = None
 
     @property
@@ -126,17 +130,37 @@ class MemberSite:
     def handle(self, request, method):
         path = request.path.split("?")[0]
         form = {}
+        payload = None
         if method == "POST":
             length = int(request.headers.get("Content-Length") or 0)
-            form = parse_qs(request.rfile.read(length).decode("utf-8"), keep_blank_values=True)
+            if length > 65536:
+                return self.send_json(request, 413, {"error": "주문 요청이 너무 큽니다"})
+            raw = request.rfile.read(length).decode("utf-8")
+            if path == "/api/mobile-order":
+                try:
+                    payload = json.loads(raw)
+                except json.JSONDecodeError:
+                    return self.send_json(request, 400, {"error": "주문 형식이 올바르지 않습니다"})
+            else:
+                form = parse_qs(raw, keep_blank_values=True)
         vault = self.vault_getter()
         if path == "/logo.png" and LOGO.exists():
             return self.send(request, 200, LOGO.read_bytes(), "image/png")
+        if path.startswith("/menu-image/") and method == "GET":
+            picture = image_for(path.removeprefix("/menu-image/"))
+            if picture is not None:
+                return self.send(request, 200, picture.read_bytes(), "image/png" if picture.suffix.lower() == ".png" else "image/jpeg")
         if vault is None:
             return self.send_page(request, "잠시 후 다시", '<div class="card">키오스크가 아직 준비 중이에요.</div>')
         customer_id = self.current(request)
+        if path == "/api/menu" and method == "GET":
+            with LOCK:
+                return self.send_json(request, 200, {"menu": menu_payload(vault.read("menu", default={}))})
+        if path == "/api/mobile-order":
+            with LOCK:
+                return self.mobile_checkout(request, method, payload, vault, customer_id)
         routes = {"/": self.home, "/login": self.login, "/signup": self.signup, "/me": self.me,
-                  "/password": self.password, "/logout": self.logout}
+                  "/password": self.password, "/logout": self.logout, "/order": self.order}
         handler = routes.get(path)
         if handler is None:
             return self.send_page(request, "없는 페이지", '<div class="card"><a class="btn outline" href="/">처음으로</a></div>', 404)
@@ -179,14 +203,56 @@ class MemberSite:
     def send_page(self, request, title, body, status=200):
         self.send(request, status, page(title, body).encode("utf-8"), "text/html; charset=utf-8")
 
+    def send_json(self, request, status, payload):
+        self.send(request, status, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+    def order(self, request, method, form, vault, customer_id):
+        if method != "GET":
+            return self.send_page(request, "없는 페이지", "", 405)
+        now = time.time()
+        self.order_tokens = {key: value for key, value in self.order_tokens.items()
+                             if value["created"] + SESSION_SECONDS > now}
+        token = secrets.token_urlsafe(24)
+        self.order_tokens[token] = {"customer_id": customer_id, "created": now, "order": None}
+        member = vault.read("customers", default={}).get(customer_id) if customer_id else None
+        name = member["extra"].get("nickname", member["name"]) if member else ""
+        self.send(request, 200, order_page(token, name).encode("utf-8"), "text/html; charset=utf-8")
+
+    def mobile_checkout(self, request, method, payload, vault, customer_id):
+        if method != "POST" or not isinstance(payload, dict):
+            return self.send_json(request, 400, {"error": "주문 형식이 올바르지 않습니다"})
+        token = payload.get("token")
+        record = self.order_tokens.get(token) if isinstance(token, str) else None
+        if record is None or record["customer_id"] != customer_id or record["created"] + SESSION_SECONDS < time.time():
+            return self.send_json(request, 400, {"error": "주문 화면이 만료됐어요. 새로 열어 주세요"})
+        if record["order"] is not None:
+            return self.send_json(request, 200, record["order"])
+        items = payload.get("items")
+        if not isinstance(items, list) or not 1 <= len(items) <= 30 or type(payload.get("takeout")) is not bool:
+            return self.send_json(request, 400, {"error": "장바구니를 다시 확인해 주세요"})
+        try:
+            menu = vault.read("menu", default={})
+            cart = {}
+            for row in items:
+                if not isinstance(row, dict) or type(row.get("quantity")) is not int or not isinstance(row.get("options"), dict):
+                    raise ValueError("메뉴와 수량을 다시 확인해 주세요")
+                cart = add_item(cart, row.get("menu_id"), row["quantity"], row["options"], menu)
+            order = complete_order(vault, cart, 0, customer_id=customer_id,
+                                   takeout=payload["takeout"], payment_method="demo_card")
+        except (ValueError, TypeError, KeyError) as problem:
+            return self.send_json(request, 400, {"error": str(problem)})
+        result = {"order_id": order["id"], "total": order["final_total"], "payment": "demo_card"}
+        record["order"] = result
+        return self.send_json(request, 200, result)
+
     # ---- 페이지
     def home(self, request, method, form, vault, customer_id):
         if customer_id:
             return self.redirect(request, "/me")
-        body = ('<p class="sub">COFFEE &amp; SPOON 회원 페이지<br>가입 · 내 정보 고치기를 휴대폰에서 할 수 있어요<br>'
-                '(주문은 키오스크에서)</p><div class="card">'
-                '<a class="btn primary" href="/login">로그인</a><a class="btn outline" href="/signup">회원가입</a></div>')
-        self.send_page(request, "회원 페이지", body)
+        body = ('<p class="sub">휴대폰에서 메뉴를 고르고 주문하세요.</p><div class="card">'
+                '<a class="btn primary" href="/order">메뉴 보기 · 주문하기</a>'
+                '<a class="btn outline" href="/login">회원 로그인</a><a class="btn outline" href="/signup">회원가입</a></div>')
+        self.send_page(request, "모바일 주문", body)
 
     def login(self, request, method, form, vault, customer_id):
         error, login_id = "", ""
@@ -220,7 +286,7 @@ class MemberSite:
         body = ('<div class="card"><form method="post">'
                 + field("name", "이름 *", get("name")) + field("login_id", "아이디 * (영문 · 숫자)", get("login_id"))
                 + field("password", "비밀번호 * (4자 이상)", kind="password") + field("confirm", "비밀번호 다시 *", kind="password")
-                + field("phone", "전화번호 *", get("phone"), "tel", "숫자만 넣어도 돼요")
+                + field("phone", "전화번호", get("phone"), "tel")
                 + field("nickname", "닉네임 (안 넣으면 이름)", get("nickname"))
                 + field("birthday", "생일 (넣으면 생일 쿠폰)", get("birthday"), "date")
                 + allergy_chips(form.get("allergies", []))
@@ -274,8 +340,8 @@ class MemberSite:
                 + field("current", "지금 비밀번호", kind="password") + field("password", "새 비밀번호", kind="password")
                 + field("confirm", "새 비밀번호 다시", kind="password")
                 + '<button class="btn outline">비밀번호 바꾸기</button></form></div>'
-                '<a class="btn outline" href="/logout">로그아웃</a>'
-                '<p class="note">주문은 키오스크에서 해 주세요. 이 페이지에는 주문 기능이 없어요.</p>')
+                '<a class="btn primary" href="/order">모바일 주문하기</a>'
+                '<a class="btn outline" href="/logout">로그아웃</a>')
         self.send_page(request, "내 정보", body)
 
     def password(self, request, method, form, vault, customer_id):

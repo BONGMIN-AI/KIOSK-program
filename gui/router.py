@@ -419,7 +419,7 @@ class Router(QStackedWidget):
 
     def card_scanned(self, number):
         """카드가 찍혔다: 로그인한 회원이면 받은 카드 등록, 아니면 그 회원으로 바로 얼굴 인증을 시작한다."""
-        if admin_badge.is_admin_card(number):             # 11/04: 관리자 카드 → 운영자 얼굴 확인
+        if admin_badge.is_admin_card(number):
             self.admin_card_login()
             return
         if self.session.customer is not None and self.current_name in self.MEMBER_CARD_SCREENS:
@@ -444,16 +444,14 @@ class Router(QStackedWidget):
         self.card_login(customer)
 
     def admin_card_login(self):
-        """관리자 카드를 댔다 (11/04): 운영자 로그인 화면으로 가서 그 안에서 얼굴 확인 → 맞으면 운영자 화면.
-        회원 카드로는 절대 등록하지 않는다."""
-        if self.current_name not in self.CARD_SCREENS:
-            self.notify("관리자 카드는 처음 화면 · 시작 화면에서 대 주세요", 5)
-            return
+        """등록된 관리자 카드만으로 운영자 화면에 들어간다. 회원 카드로 등록하지 않는다."""
         if self.session.vault is None:
             self.notify("키오스크 잠금을 먼저 풀어 주세요", 5)
             return
         self.session.reset()
-        self.show_screen("admin_login", badge=True)     # 운영자 로그인 화면 안에서 바로 얼굴 확인 (11/04)
+        self.admin_id = admin_badge.ADMIN_ID
+        self.audit("admin_login", "관리자 카드")
+        self.show_screen("admin")
 
     def ask_dine(self, then=None):
         """매장 / 포장 묻기 (11/03): 대기 화면이면 그 위에 버튼 두 개가 떠오르고, 다른 화면이면 00-B 화면."""
@@ -477,12 +475,16 @@ class Router(QStackedWidget):
             self.screens["dine"].choose(takeout)
 
     def card_login(self, customer):
-        """카드로 찾은 회원: 아이디를 채운 로그인 화면으로 (얼굴이 있으면 바로 얼굴 인증)."""
+        """카드로 찾은 회원: 신규 카드의 기본값이나 My Menu 선택에 따라 단독 로그인."""
         login_id = customer["extra"]["login_id"]
         self.pending_action = "member"
         takeout = self.session.takeout
         self.session.reset()
         self.session.takeout = takeout                # 방금 고른 매장 / 포장은 그대로
+        if customer["extra"].get("card_only_login"):
+            self.audit("card_only_login", customer["id"])
+            self.start_member_order(customer)
+            return
         if customer["extra"].get("face_enrolled") and not face_locked(self.session.vault, customer["id"]):
             self.show_screen("login", login_id=login_id, message="회원 카드 확인 · 얼굴 인증을 시작해요")
             QTimer.singleShot(0, self.screens["login"].face_login)     # 카드 = 아이디 입력, 바로 얼굴로
@@ -508,7 +510,8 @@ class Router(QStackedWidget):
         policy = self.session.policy()
         first = f"이번 주문 {policy['card_first_discount']}% 할인\n" if (
             record["kind"] == "new" and policy["card_first_discount"]) else ""
-        text = f"카드 ****{record['card_tail']}\n{first}매 주문 {policy['card_point_rate']:g}% 적립 · 다음부터 카드만 대면 로그인"
+        text = (f"카드 ****{record['card_tail']}\n{first}매 주문 {policy['card_point_rate']:g}% 적립 · "
+                "카드 단독 로그인은 My Menu에서 선택할 수 있어요")
         if self.notice is not None:
             self.notice.hide()                  # '리더기에 대 주세요' 초시계를 내리고
         if self.popup is not None:
@@ -583,9 +586,26 @@ class Router(QStackedWidget):
         self.camera_busy = True
         shared_camera = None
         try:
+            from face import quality
+
+            cover_notices = {
+                quality.MASK: "마스크를 벗고 다시 시도해 주세요",
+                quality.EYES_COVERED: "눈이 보이도록 하고 다시 시도해 주세요",
+            }
+            last_cover = ""
+
+            def show_face_step(text):
+                nonlocal last_cover
+                if on_step is not None:
+                    on_step(text)
+                notice = cover_notices.get(text, "")
+                if notice and notice != last_cover:
+                    self.notify(notice, 2)
+                last_cover = notice
+
             if self.presence is not None:
                 shared_camera = self.presence.pause(handoff=True)  # 연결은 유지하고 읽기만 넘긴다
-            provider = self.face(viewer, on_step, vault)
+            provider = self.face(viewer, show_face_step, vault)
             if shared_camera is not None and hasattr(provider, "shared_camera"):
                 provider.shared_camera = shared_camera
                 provider.use_depth = shared_camera[1]

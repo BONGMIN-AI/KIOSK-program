@@ -1,4 +1,4 @@
-"""11/04 회의: QR 회원 페이지 — 휴대폰으로 가입 · 로그인 · 내 정보 고치기 · 비밀번호 바꾸기. 주문은 없다."""
+"""기존 QR 회원가입·로그인·정보 수정 흐름 회귀 검사."""
 import http.cookiejar
 import urllib.parse
 import urllib.request
@@ -47,7 +47,7 @@ def test_signup_then_kiosk_login_and_edit(site):
     _, text = post(phone, base + "/password", {"current": "abcd", "password": "wxyz", "confirm": "wxyz"})
     assert "바꿨어요" in text
     assert login_with_password(vault, "minki", "wxyz")
-    assert "주문" not in text or "주문 기능" not in text
+    assert "비밀번호" in text
 
 
 def test_signup_needs_privacy_and_me_needs_login(site):

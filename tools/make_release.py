@@ -41,7 +41,7 @@ FILES = [
     "config.py",
     "requirements.txt",
     "models/README.md",
-    "models/face_detection_yunet_2026may.onnx",
+    "models/scrfd_500m.onnx",
     "models/antispoof_minifasnet_v2.onnx",
     "models/antispoof_minifasnet_v1se.onnx",
     "tools/run_kiosk.bat",

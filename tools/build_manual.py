@@ -220,13 +220,11 @@ def manual():
         + grid(image("09_운영자화면", "매출 요약"), image("09_회원카드", "회원카드"))
         + grid(image("09_쿠폰", "쿠폰"), image("09_혜택설정", "혜택 설정"))
     )))
-    parts.append(section("real", "11. 실제 모드 (3_실제모드_실행)", (
-        bullets("주문 · 회원 · 얼굴 정보를 이 PC의 <b>암호화 금고</b>(<code>program\\data</code>)에 저장해요.",
-                "처음 켜면 검은 창에 <b>새 관리자 비밀번호</b>를 물어요. 입력해도 글자가 안 보이는 게 정상이에요.",
-                "다음부터는 관리자 아이디 <code>admin</code>과 그 비밀번호로 금고를 열어요.")
-        + '<div class="warn"><b>꼭 지켜 주세요</b><br>'
-          "관리자 비밀번호 · <code>program\\data</code> 폴더는 다른 사람 · 메신저 · 인터넷에 올리지 마세요.<br>"
-          "얼굴 등록은 본인 동의를 받은 사람만 합니다.</div>"
+    parts.append(section("real", "11. 실행과 초기화", (
+        bullets("<code>2_시연모드_실행.bat</code>와 예전 이름인 <code>3_실제모드_실행.bat</code>는 같은 프로그램을 전체 화면으로 켜요.",
+                "주문 · 회원 · 카드 · 메뉴 변경은 실행 중에만 유지돼요. 프로그램을 껐다 켜면 준비 상태로 돌아와요.",
+                "웹 주문 · 승차권은 별도예요. 웹 관리자 화면에서 준비 상태를 저장하고, 연습 후 전체 복구를 누르세요.")
+        + '<div class="warn">얼굴 등록은 본인 동의를 받은 사람만 합니다.</div>'
     )))
     parts.append(section("trouble", "12. 문제가 생기면", (
         "<table><tr><th>이럴 때</th><th>이렇게</th></tr>"
@@ -237,12 +235,12 @@ def manual():
         "<tr><td>다가와도 시작이 안 됨</td><td><b>F2</b>로 상태 줄을 켜고 거리 확인 → 한 번 1m 밖으로 물러났다가 다가오기.</td></tr>"
         "<tr><td>얼굴 인증이 안 됨</td><td>밝은 곳 · 정면 · 50cm 안 · 마스크 · 선글라스 벗기. 안 되면 비밀번호.</td></tr>"
         "<tr><td>카메라가 안 잡힘</td><td>다른 카메라 앱을 닫기. <code>program\\tools\\check_camera.py</code>로 확인.</td></tr>"
-        "<tr><td>화면이 작음 / 큼</td><td>시작 화면 <b>큰 글자</b> · 전체 화면은 <code>2_시연모드_실행.bat --fullscreen</code>.</td></tr></table>"
+        "<tr><td>화면이 작음 / 큼</td><td>기본은 전체 화면입니다. 창 모드는 <code>2_시연모드_실행.bat --windowed</code>로 켜세요.</td></tr></table>"
     )))
     toc = "".join(f'<li><a href="#{a}">{t}</a></li>' for a, t in (
         ("about", "이 키오스크는"), ("start", "켜기 · 끄기 · 계정"), ("order", "주문해 보기"), ("login", "회원 로그인"),
         ("mymenu", "My Menu"), ("ticket", "버스표"), ("perks", "혜택 · 회원카드"), ("camera", "카메라 기능"),
-        ("demo", "시연 4부분"), ("admin", "운영자 화면"), ("real", "실제 모드"), ("trouble", "문제가 생기면")))
+        ("demo", "시연 4부분"), ("admin", "운영자 화면"), ("real", "실행과 초기화"), ("trouble", "문제가 생기면")))
     return (f'<!doctype html><html lang="ko"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>COFFEE &amp; SPOON 사용 설명서</title>'
             f"<style>{STYLE}</style></head><body><header><h1>COFFEE &amp; SPOON 키오스크 사용 설명서</h1>"

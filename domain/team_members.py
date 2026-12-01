@@ -2,8 +2,8 @@
 
 시연 모드를 켤 때마다 '오늘' 기준으로 새로 만든다 (생일 · 방문 간격 · 이번 주 카페인 · 예매 시간이 어느 날 실행해도 맞게).
 비밀번호는 모두 1234. 이름은 팀원 실제 이름, 전화번호는 시연용 임시 번호 (11/04 회의).
-11/04 회의 2: 미리 만들어 두는 계정은 둘뿐이다. 조민기는 시연 때 회원가입부터(카드 신청 · 얼굴 등록) 하고,
-임예찬은 비회원으로 예매표 출력(이름 임예찬 · 010-2007-2007)과 주문을 보여 준다. 얼굴은 미리 등록하지 않고 그 자리에서.
+11/29 최신 시연: 로컬 계정은 김휘원·김지성과 관리자 김보민을 유지한다.
+조민기는 키오스크에서, 임예찬은 모바일에서 현장 가입한다. 임예찬의 예매표는 모바일에서 새로 구매한다.
 
 1 withtop77  김휘원 · 회원을 기억하는 기능 : 비밀번호 로그인 · "[얼죽아] 김휘원 님, 2일 만이에요!" · 오늘 생일 쿠폰 ·
                                   우유 알레르기 경고 · ★ 저장한 노선 · 다시 담기(quick) · ICE·L·샷 미리 선택 ·
@@ -112,9 +112,8 @@ def add_team_members(vault, now: datetime | None = None) -> list[str]:
     withtop = customers["C0201"]
     withtop["extra"].update(points=1800, likes=["M001", "M007"], title="얼죽아", allergies=["우유"],
                             birthday=_today_birthday(now))
-    for destination, days in (("동대구", 12), ("대전복합", 2)):
-        for _ in range(3):
-            remember_route(withtop, ORIGIN, destination, (now - timedelta(days=days)).date().isoformat())
+    for _ in range(3):
+        remember_route(withtop, "천안", ORIGIN, (now - timedelta(days=2)).date().isoformat())
     # 3 jisung0642
     customers["C0203"]["extra"]["points"] = 700
     # 4 bomin(팀장): 디카페인 기록 → [디카페인 지킴이] · 3일 만 (생일 · 우유 알레르기는 11/04에 withtop77로 옮김)
@@ -124,6 +123,8 @@ def add_team_members(vault, now: datetime | None = None) -> list[str]:
         bomin["extra"]["birthday"] = ""                   # 생일은 withtop77로 (알레르기는 자동 점검용으로 그대로)
         history = _add_history(orders, menu, BOMIN, bomin["extra"]["nickname"], plans[BOMIN], now, "HTB")
         update_titles(bomin, history, menu)
+        for _ in range(3):
+            remember_route(bomin, "대전복합", ORIGIN, (now - timedelta(days=3)).date().isoformat())
     vault.write("customers", customers)
     vault.write("orders", orders)
     # 1: 이번 주에 마신 잔 수 + 1잔을 제한으로 → 커피를 두 잔 담으면 알리미가 묻는다

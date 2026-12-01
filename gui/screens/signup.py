@@ -80,7 +80,7 @@ class SignupScreen(QWidget):
         self.login_id = text_field("아이디 * (영문·숫자)")
         self.password = text_field("비밀번호 * (4자 이상)", password=True)
         self.password_again = text_field("비밀번호 재입력 *", password=True)
-        self.phone = phone_field("전화번호 * (숫자만 치면 010-0000-0000 모양으로)")
+        self.phone = phone_field("전화번호")
         for field in (self.name, self.login_id, self.password, self.password_again, self.phone):
             left.addWidget(field)
         self.keyboard_switch = button("한글 / 영문 전환", "outline", self.switch_keyboard)
@@ -155,7 +155,7 @@ class SignupScreen(QWidget):
         for box in (self.privacy, self.marketing, self.face_consent, self.card_request):
             box.setChecked(False)
         policy = self.router.session.policy()
-        self.card_perks.setText(f"{perks_text(policy)}\n카드만 대면 바로 로그인")
+        self.card_perks.setText(f"{perks_text(policy)}\n카드로 회원 확인 · 단독 로그인은 My Menu에서 선택")
         self.card_how.setText(f"카드값 {policy['card_price']:,}원 · 장바구니에 담겨 음료와 함께 결제 · 결제하면 키오스크 배출구에서 바로 나와요")
         self.checked_allergies = set()
         self.message.setText("")

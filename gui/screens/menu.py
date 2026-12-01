@@ -12,10 +12,10 @@ from PIL import Image, ImageDraw
 
 from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QColor, QPixmap
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QSizePolicy,
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QSizePolicy,
                                QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
-from domain.member_cards import lost as card_lost
+from domain.member_cards import lost as card_lost, set_card_only_login
 from domain.my_menu import LIMIT_UNITS, TREND_VIEWS
 from domain.popular import SORTS as POPULAR_SORTS
 from domain.titles import title_name
@@ -379,12 +379,16 @@ class MenuScreen(QWidget):
         self.title_rows = QVBoxLayout()
         self.title_rows.setSpacing(10)
         sheet.body.addLayout(self.title_rows)
+        sheet.body.addWidget(self.make_card_login_option())
         sheet.body.addWidget(button("닫기", "primary", sheet.hide))
         return sheet
 
     def open_titles(self):
         if self.session.customer is None:
             return
+        self.card_only_check.blockSignals(True)
+        self.card_only_check.setChecked(bool(self.session.customer["extra"].get("card_only_login")))
+        self.card_only_check.blockSignals(False)
         clear(self.title_rows)
         for item in self.session.title_progress():
             head = QHBoxLayout()
@@ -413,6 +417,9 @@ class MenuScreen(QWidget):
         self.face_button.setVisible(on_my_menu and not customer["extra"].get("face_enrolled"))
         self.card_buy_button.setVisible(on_my_menu and not self.session.card_status() and not card_lost(customer))
         extra = customer["extra"]
+        self.card_only_check.blockSignals(True)
+        self.card_only_check.setChecked(bool(extra.get("card_only_login")))
+        self.card_only_check.blockSignals(False)
         title = f"[{title_name(extra['title'])}] " if extra.get("title") else ""
         self.member_name.setText(f"{title}{call_name(customer)} 님 ›")      # 11/04: 닉네임보다 이름
         card = {"회원카드 등록 전": "카드 등록 전"}.get(self.session.card_status(), "")
@@ -625,7 +632,7 @@ class MenuScreen(QWidget):
         pair = QHBoxLayout()
         pair.setSpacing(18)
         quick = self.make_quick_order()
-        quick.setMinimumHeight({"tiny": 155, "small": 175, "medium": 205, "large": 265}[size])
+        quick.setFixedHeight({"tiny": 155, "small": 175, "medium": 205, "large": 265}[size])
         pair.addWidget(quick, 1)
         if self.session.ticket_sales_on():       # 승차권을 살 때 저장한 노선 (회원)
             divider = QFrame()
@@ -639,16 +646,36 @@ class MenuScreen(QWidget):
             divider.setGraphicsEffect(glow)
             pair.addWidget(divider)
             routes = saved_routes_card(self.session, self.open_saved_route, self.forget_route)
-            routes.setMinimumHeight({"tiny": 155, "small": 175, "medium": 205, "large": 265}[size])
+            routes.setFixedHeight({"tiny": 155, "small": 175, "medium": 205, "large": 265}[size])
             pair.addWidget(routes, 1)
-        column.addLayout(pair, 1)
+        column.addLayout(pair)
         likes = self.make_likes_card()
-        likes.setMinimumHeight({"tiny": 175, "small": 210, "medium": 255, "large": 330}[size])
-        column.addWidget(likes, 1)
+        likes.setFixedHeight({"tiny": 175, "small": 210, "medium": 255, "large": 330}[size])
+        column.addWidget(likes)
         caffeine = self.make_caffeine_card()
-        caffeine.setMinimumHeight(round({"tiny": 195, "small": 215, "medium": 230, "large": 280}[size] * theme.SCALE))
-        column.addWidget(caffeine, 1)
+        caffeine.setFixedHeight(round({"tiny": 195, "small": 215, "medium": 230, "large": 280}[size] * theme.SCALE))
+        column.addWidget(caffeine)
+        column.addStretch()
         return page
+
+    def make_card_login_option(self):
+        card = Card()
+        row = QVBoxLayout(card)
+        row.setContentsMargins(16, 8, 16, 8)
+        row.setSpacing(2)
+        self.card_only_check = QCheckBox("카드만 대고 로그인 허용")
+        self.card_only_check.toggled.connect(self.change_card_login_option)
+        row.addWidget(self.card_only_check)
+        row.addWidget(label("카드를 잃어버리면 다른 사람이 사용할 수 있어요", 13, muted=True))
+        return card
+
+    def change_card_login_option(self, enabled):
+        customer = self.session.customer
+        if customer is None:
+            return
+        set_card_only_login(self.session.vault, customer["id"], enabled)
+        self.session.reload_customer()
+        self.router.audit("card_only_login_enabled" if enabled else "card_only_login_disabled", customer["id"])
 
     def make_card_register(self):
         """My Menu 맨 위: 결제한 회원카드를 등록하는 줄 (산 바로 그 자리에서도 된다)."""

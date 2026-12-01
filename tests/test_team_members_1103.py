@@ -32,13 +32,13 @@ def test_part1_withtop77_my_menu(vault):
     orders = vault.read("orders")
     assert customer["extra"]["title"] == "얼죽아"
     assert visit_greeting(orders, "C0201") == "2일 만이에요!"
-    assert [r["destination"] for r in saved_routes(customer)] == ["대전복합", "동대구"]    # 최근에 간 곳 먼저
+    assert [(r["origin"], r["destination"]) for r in saved_routes(customer)] == [("천안", "서울경부")]
     used = week_caffeine(orders, "C0201", vault.read("menu"))["잔"]
     assert customer["extra"]["caffeine_limit"] == {"unit": "잔", "amount": used + 1}
 
 
 def test_team_real_names_11_04(vault):
-    """11/04 회의 2: 미리 만드는 계정은 김휘원 · 김지성뿐 (조민기는 시연 때 가입, 임예찬은 비회원)."""
+    """로컬 사전 계정은 김휘원·김지성·김보민이고 조민기·임예찬은 현장 가입한다."""
     customers = vault.read("customers")
     names = {c["extra"]["login_id"]: c["name"] for c in customers.values()}
     assert (names["withtop77"], names["jisung0642"], names["bomin"]) == ("김휘원", "김지성", "김보민")
@@ -47,9 +47,13 @@ def test_team_real_names_11_04(vault):
     assert withtop["extra"]["allergies"] == ["우유"] and celebrate(vault, withtop["id"])    # 생일 쿠폰
 
 
-def test_guest_reservation_by_name_and_phone():
+def test_sample_reservation_does_not_preload_yeachan(monkeypatch):
     from domain.tickets import BOOKER_NAME, BOOKER_PHONE, TicketOffice
-    assert len(TicketOffice().lookup(name=BOOKER_NAME, phone=BOOKER_PHONE)) == 2      # 임예찬 · 비회원 시연
+    monkeypatch.setenv("COFFEE_SPOON_PRACTICE", "1")
+    office = TicketOffice()
+    assert len(office.lookup(name=BOOKER_NAME, phone=BOOKER_PHONE)) == 2
+    with pytest.raises(ValueError, match="조회된 예매가 없어요"):
+        office.lookup(name="임예찬", phone="010-2007-2007")
 
 
 def test_part3_jisung0642_one_order_from_regular_title(vault):

@@ -40,9 +40,10 @@ class EventThemeTest(unittest.TestCase):
         seed.add_demo_events(vault)
         policy = load_policy(vault.read("settings"))
         shown = display_event(policy, datetime(2026, 10, 23, 12))
-        self.assertEqual(shown["name"], "가을 더블 포인트")
-        self.assertEqual(shown["theme"], "season")
-        self.assertIsNone(display_event(policy, datetime(2027, 3, 10, 12)))   # 스마일 할인(~2/28) 뒤
+        self.assertEqual(shown["name"], "커피 적립 행사")
+        self.assertEqual(shown["theme"], "basic")
+        self.assertEqual(display_event(policy, datetime(2027, 3, 10, 12))["name"], "커피 적립 행사")
+        self.assertIsNone(display_event(policy, datetime(2029, 1, 1, 12)))
 
 
 class ChangeToPointsTest(unittest.TestCase):

@@ -77,6 +77,29 @@ class SeedCustomerTest(unittest.TestCase):
 
 
 class DemoEventTest(unittest.TestCase):
+    def test_saved_demo_event_period_is_extended_without_overwriting_custom_event(self):
+        vault = MemoryVault()
+        vault.write("settings", {})
+        add_demo_events(vault)
+        settings = vault.read("settings")
+        events = settings["point_policy"]["events"]
+        events[0].update(name="가을 더블 포인트", end="2026-11-11", hours=[10, 22],
+                         theme="season", message="커피 3% 적립 · 1만원 이상 구매 시 200P 추가 · 11/11까지")
+        events[2]["end"] = "2027-02-28"
+        events[3].update(name="가을 티타임", end="2026-11-30", theme="season")
+        events[4]["end"] = "2026-12-27"
+        events[5]["message"] = "운영자가 정한 크리스마스 문구"
+        settings["demo_events_2026_enriched"] = True
+        vault.write("settings", settings)
+
+        enrich_existing_events(vault)
+        saved = load_policy(vault.read("settings"))["events"]
+        self.assertEqual(saved[0]["name"], "커피 적립 행사")
+        self.assertEqual(saved[0]["end"], "2028-12-31")
+        self.assertIsNone(saved[0]["hours"])
+        self.assertEqual([saved[i]["end"] for i in (2, 3, 4)], ["2028-12-31"] * 3)
+        self.assertEqual(saved[5]["message"], "운영자가 정한 크리스마스 문구")
+
     def test_existing_event_details_are_filled_once(self):
         vault = MemoryVault()
         vault.write("settings", {})

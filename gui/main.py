@@ -1,14 +1,15 @@
-"""실행: python -m gui.main [--fullscreen] [--demo]
+"""실행: python -m gui.main [--windowed] [--test]
 
---demo : 비밀번호·data 폴더 없이 메모리에 샘플 데이터를 만들어 화면만 확인한다(저장되지 않음).
-         운영자 로그인은 admin / demo.
-그 밖에는 처음에 운영자가 금고를 연다(관리자 ID·비밀번호).
+시연 준비 데이터를 메모리에 만들고 전체화면으로 실행한다. 종료하면 로컬 변경은 사라진다.
+--demo와 --practice는 기존 실행 파일과의 호환용 별칭이다.
+운영자 로그인은 admin / demo.
 
 화면 흐름은 플로차트 v2.1 · 와이어프레임 v2.1을 따른다.
 """
 
 import argparse
 import faulthandler
+import json
 import sys
 import traceback
 from datetime import datetime
@@ -29,6 +30,7 @@ from face import create_face_provider
 from face.presence import CameraPresence, presence_wanted
 from gui import theme
 from gui.card_reader import CardReader
+from gui.cloud_sync import CloudSync
 from gui.hid_card import start_hid_reader
 from gui.serial_card import start_serial_reader
 from gui.router import Router
@@ -67,6 +69,15 @@ def demo_vault(random_members=False):
         make_random_members(vault)
         add_team_members(vault)          # 팀원 시연 계정 withtop77 · jisung0642 / 1234
         add_demo_activity(vault)
+        menu = vault.read("menu", default={})
+        if "M002" in menu:
+            menu["M002"]["stock"] = 1   # 모바일 주문 → 품절 장면의 준비 상태
+            menu["M002"]["sold_out"] = False
+            vault.write("menu", menu)
+        demo_cards = config.DATA_DIR / "demo_card_inventory.json"
+        if demo_cards.exists():
+            from domain.member_cards import INVENTORY
+            vault.write(INVENTORY, json.loads(demo_cards.read_text(encoding="utf-8")))
     return vault
 
 
@@ -87,7 +98,7 @@ def demo_admin_check(admin_id, password):
 
 class KioskWindow(QMainWindow):
     def __init__(self, event=theme.FROM_POLICY, vault=None, face_factory=real_face, admin_check=None,
-                 presence=None, test_mode=False, web=False):
+                 presence=None, test_mode=False):
         super().__init__()
         theme.load_fonts()
         theme.set_display()          # 새 창은 기본 색·글자 크기로
@@ -138,13 +149,10 @@ class KioskWindow(QMainWindow):
             self.hid_card.notice.connect(self.router.card_refused)
             self.hid_card.status.connect(self.router.card_status_line)
             self.hid_card.seen.connect(self.router.card_status_line)
-        # QR 회원 페이지 (--web, 11/04): 휴대폰으로 가입 · 내 정보 고치기. 키오스크와 같은 금고를 쓴다 (잠금 해제 전이면 None)
-        self.member_site = None
-        if web:
-            from gui.member_site import start_member_site
-            self.member_site = start_member_site(lambda: self.router.session.vault)
-            print(f"QR 회원 페이지: {self.member_site.url}" if self.member_site else "QR 회원 페이지를 열지 못했어요 (포트 8080)",
-                  flush=True)
+        # 공개 HTTPS 주문 웹에서 새 주문을 가져온다. 인터넷 요청은 별도 스레드에서 처리한다.
+        self.cloud_sync = CloudSync(self.router, self)
+        self.router.session.on_local_sale = self.cloud_sync.publish_local_order
+        self.router.session.on_favorite_change = self.cloud_sync.publish_favorite
         self.build_screens()
         self.router.show_screen("idle" if vault is not None else "unlock")
         if vault is not None:
@@ -208,8 +216,7 @@ class KioskWindow(QMainWindow):
             self.serial_card.stop()
         if self.hid_card is not None:
             self.hid_card.stop()
-        if self.member_site is not None:
-            self.member_site.stop()
+        self.cloud_sync.stop()
         super().closeEvent(event)
 
 
@@ -243,17 +250,16 @@ def install_error_handler(window):
 def main():
     parser = argparse.ArgumentParser(description="COFFEE & SPOON KIOSK")
     parser.add_argument("--fullscreen", action="store_true")
-    parser.add_argument("--demo", action="store_true", help="메모리 샘플 데이터로 실행(저장 안 됨)")
+    parser.add_argument("--windowed", action="store_true", help="창 모드로 실행")
+    parser.add_argument("--demo", action="store_true", help="기존 실행 파일 호환용")
+    parser.add_argument("--practice", action="store_true", help="기존 실행 파일 호환용")
     parser.add_argument("--test", action="store_true", help="시연 데이터 + 왼쪽 아래 카메라 상태 줄 (직접 시험해 보기)")
-    parser.add_argument("--web", action="store_true", help="QR 회원 페이지(가입 · 내 정보)를 같은 와이파이에 연다 (11/04)")
     args = parser.parse_args()
     app = QApplication(sys.argv[:1])
     presence = CameraPresence(config.CAMERA_INDEX) if presence_wanted() else None
-    demo = args.demo or args.test
-    window = KioskWindow(vault=demo_vault(random_members=True) if demo else None, presence=presence,
-                         test_mode=args.test, web=args.web)
+    window = KioskWindow(vault=demo_vault(random_members=True), presence=presence, test_mode=args.test)
     install_error_handler(window)
-    if args.fullscreen:
+    if args.fullscreen or not (args.windowed or args.test):
         window.showFullScreen()
     else:
         window.show()
