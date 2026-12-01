@@ -30,6 +30,11 @@ def test_my_menu_is_fixed_and_card_option_is_in_title_popup(width, height):
         menu.titles_sheet.hide()
         app.processEvents()
         assert menu.grid_area.verticalScrollBar().maximum() == 0
+        menu.caffeine_amount.setText("300mg")
+        menu.caffeine_message.setText("월요일에 가장 많은 카페인을 섭취했어요!")
+        menu.alert_title.setText("카페인 알리미 꺼짐")
+        menu.alert_text.setText("오른쪽 위 톱니바퀴로 이번 주 제한을 정할 수 있어요")
+        app.processEvents()
         labels = (menu.caffeine_summary, menu.caffeine_amount, menu.caffeine_message,
                   menu.alert_title, menu.alert_text)
         card = menu.caffeine_amount.parentWidget()
